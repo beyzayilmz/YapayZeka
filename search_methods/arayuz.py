@@ -1,95 +1,66 @@
-# Arama algoritmalari - grafik arayuz (pygame)
+# Arama algoritmalari - grafik arayuz (matplotlib + numpy)
 # calistirmak icin: python arayuz.py
 #
 # kontroller:
-#   ust butonlar      -> algoritma secimi ve karsilastirma ekrani
+#   ust butonlar      -> secilen algoritmayi calistirir, adimlari ekranda gezilir
+#                        algoritma son adima gelince sonucu alttaki tabloya eklenir
 #   Geri / Ileri      -> bir adim geri / ileri (klavyede sol / sag ok)
 #   Oynat / Durdur    -> adimlari otomatik oynatir (klavyede bosluk)
 #   Basa Don          -> ilk adima doner
 
-import pygame
+import textwrap
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.widgets import Button
+from matplotlib.lines import Line2D
+
 from harita import konumlar, yollar, BASLANGIC, HEDEF
 from algoritmalar import ucs, ids, bds, astar, rbfs, sma_yildiz
 
 # ---------------------------------------------------------------- ayarlar
-GENISLIK = 1200
-YUKSEKLIK = 720
 OYNATMA_HIZI = 700   # otomatik oynatmada iki adim arasi bekleme (ms)
 
 # renkler
-BEYAZ = (255, 255, 255)
-SIYAH = (30, 30, 30)
-ARKA_PLAN = (245, 245, 240)
-PANEL = (230, 232, 236)
-CIZGI = (170, 170, 170)
-NORMAL = (210, 210, 210)        # henuz dokunulmamis sehir
-GENISLETILMIS = (120, 120, 120)  # daha once genisletilmis sehir
-SECILEN = (255, 200, 0)          # bu adimda secilen sehir
-ARDIL = (80, 150, 255)           # bu adimda incelenen ardillar
-HEDEF_RENK = (220, 50, 50)       # hedef sehir
-BASLANGIC_RENK = (60, 170, 90)   # baslangic sehri
-YOL_RENK = (40, 180, 70)         # bulunan yol
-BUTON = (200, 205, 215)
-BUTON_AKTIF = (120, 160, 230)
+NORMAL = "#d2d2d2"         # henuz dokunulmamis sehir
+GENISLETILMIS = "#787878"  # daha once genisletilmis sehir
+SECILEN = "#ffc800"        # bu adimda secilen sehir
+ARDIL = "#5096ff"          # bu adimda incelenen ardillar
+HEDEF_RENK = "#dc3232"     # hedef sehir
+BASLANGIC_RENK = "#3caa5a" # baslangic sehri
+YOL_RENK = "#28b446"       # bulunan yol
+CIZGI = "#aaaaaa"
 
 
-# ---------------------------------------------------------------- algoritmalari calistir
-# tum algoritmalar program acilirken bir kere calisir, adimlari kaydedilir.
+# ---------------------------------------------------------------- algoritmalar
+# butonlar ve calisacak fonksiyonlar
+# bir butona basilinca algoritma bastan sona calisir ve adimlari kaydedilir.
 # ekranda sadece bu kayitlar oynatilir, yani beklemeler sureye karismaz.
-sonuclar = {}
-sonuclar["UCS"] = ucs()
-sonuclar["IDS"] = ids()
-sonuclar["BDS"] = bds()
-sonuclar["A*"] = astar()
-sonuclar["SMA*"] = sma_yildiz()
-sonuclar["RBFS"] = rbfs()
+algoritmalar = {
+    "UCS": ucs,
+    "IDS": ids,
+    "BDS": bds,
+    "A*": astar,
+    "SMA*": sma_yildiz,
+    "RBFS": rbfs,
+}
+
+# son adimina kadar gosterilmis (tamamlanmis) algoritmalarin sonuclari, tablo buradan dolar
+tamamlananlar = {}
 
 # karsilastirma tablosunda olacak algoritmalar (BDS haric)
 tablo_sirasi = ["UCS", "IDS", "A*", "SMA*", "RBFS"]
 
+# sehir isimleri ve koordinatlari numpy dizisi olarak
+# (AIMA koordinatlarinda y yukari dogru artiyor, matplotlib'de de oyle, cevirmeye gerek yok)
+sehirler = list(konumlar.keys())
+noktalar = np.array([konumlar[s] for s in sehirler])
+
+# ekranin o anki durumu
+# sonuc: secili algoritmanin son calistirilmasinin sonucu (henuz secilmediyse None)
+durum = {"secili": None, "sonuc": None, "adim": 0, "oynuyor": False}
+
 
 # ---------------------------------------------------------------- yardimci fonksiyonlar
-# harita koordinatlarini ekran koordinatina cevirir
-# (AIMA koordinatlarinda y yukari dogru artiyor, ekranda asagi dogru)
-def ekran_konumu(sehir):
-    x, y = konumlar[sehir]
-    ekran_x = 40 + (x - 80) * 1.35
-    ekran_y = 90 + (580 - y) * 1.75
-    return int(ekran_x), int(ekran_y)
-
-
-def yazi_yaz(ekran, yazi, font, renk, x, y):
-    resim = font.render(yazi, True, renk)
-    ekran.blit(resim, (x, y))
-
-
-def buton_ciz(ekran, font, dikdortgen, yazi, aktif):
-    if aktif:
-        renk = BUTON_AKTIF
-    else:
-        renk = BUTON
-    pygame.draw.rect(ekran, renk, dikdortgen, border_radius=6)
-    pygame.draw.rect(ekran, SIYAH, dikdortgen, 1, border_radius=6)
-    resim = font.render(yazi, True, SIYAH)
-    ekran.blit(resim, resim.get_rect(center=dikdortgen.center))
-
-
-# uzun bir yaziyi verilen genislige sigacak sekilde satirlara boler
-def satirlara_bol(yazi, font, genislik):
-    kelimeler = yazi.split(" ")
-    satirlar = []
-    satir = ""
-    for kelime in kelimeler:
-        deneme = (satir + " " + kelime).strip()
-        if font.size(deneme)[0] > genislik and satir != "":
-            satirlar.append(satir)
-            satir = kelime
-        else:
-            satir = deneme
-    satirlar.append(satir)
-    return satirlar
-
-
 # bu adima kadar genisletilmis sehirleri bulur (gri boyamak icin)
 def genisletilenler(adimlar, adim_no):
     liste = set()
@@ -99,265 +70,288 @@ def genisletilenler(adimlar, adim_no):
     return liste
 
 
+# her sehrin bu adimdaki rengini belirler, oncelik sirasi onemli
+def renkleri_bul(adim, eskiler):
+    renkler = []
+    for sehir in sehirler:
+        if sehir == adim["secilen"]:
+            renkler.append(SECILEN)
+        elif sehir in adim["ardillar"]:
+            renkler.append(ARDIL)
+        elif sehir == HEDEF:
+            renkler.append(HEDEF_RENK)
+        elif sehir == BASLANGIC:
+            renkler.append(BASLANGIC_RENK)
+        elif sehir in eskiler:
+            renkler.append(GENISLETILMIS)
+        else:
+            renkler.append(NORMAL)
+    return renkler
+
+
 # ---------------------------------------------------------------- harita cizimi
-def harita_ciz(ekran, font, kucuk_font, sonuc, adim_no):
+def harita_ciz(ax, sonuc, adim_no):
+    if sonuc is None:
+        # henuz algoritma secilmedi, bos harita
+        adimlar = [{"secilen": None, "ardillar": [], "fringe": [], "not": ""}]
+        sonuc = {"adimlar": adimlar, "yol": []}
+        adim_no = 0
     adimlar = sonuc["adimlar"]
     adim = adimlar[adim_no]
     son_adim_mi = (adim_no == len(adimlar) - 1)
 
-    # once yollar (cizgiler)
+    ax.clear()
+
+    # yollar ve maliyetleri
     for a, b, maliyet in yollar:
-        pygame.draw.line(ekran, CIZGI, ekran_konumu(a), ekran_konumu(b), 2)
-        # maliyeti cizginin ortasina yaz
-        ax, ay = ekran_konumu(a)
-        bx, by = ekran_konumu(b)
-        yazi_yaz(ekran, str(maliyet), kucuk_font, (110, 110, 110), (ax + bx) // 2 + 3, (ay + by) // 2 - 8)
+        x = [konumlar[a][0], konumlar[b][0]]
+        y = [konumlar[a][1], konumlar[b][1]]
+        ax.plot(x, y, color=CIZGI, linewidth=1.5, zorder=1)
+        ax.text(np.mean(x), np.mean(y), str(maliyet), fontsize=8, color="#666666", zorder=2)
 
     # son adimdaysak bulunan yolu yesil ve kalin ciz
     if son_adim_mi and len(sonuc["yol"]) > 0:
-        yol = sonuc["yol"]
-        for i in range(len(yol) - 1):
-            pygame.draw.line(ekran, YOL_RENK, ekran_konumu(yol[i]), ekran_konumu(yol[i + 1]), 6)
+        yol_noktalari = np.array([konumlar[s] for s in sonuc["yol"]])
+        ax.plot(yol_noktalari[:, 0], yol_noktalari[:, 1], color=YOL_RENK, linewidth=5, zorder=3)
 
-    # sonra sehirler (daireler)
-    eskiler = genisletilenler(adimlar, adim_no)
-    for sehir in konumlar:
-        # rengi belirle, oncelik sirasi onemli
-        if sehir == adim["secilen"]:
-            renk = SECILEN
-        elif sehir in adim["ardillar"]:
-            renk = ARDIL
-        elif sehir == HEDEF:
-            renk = HEDEF_RENK
-        elif sehir == BASLANGIC:
-            renk = BASLANGIC_RENK
-        elif sehir in eskiler:
-            renk = GENISLETILMIS
-        else:
-            renk = NORMAL
+    # sehirler
+    renkler = renkleri_bul(adim, genisletilenler(adimlar, adim_no))
+    ax.scatter(noktalar[:, 0], noktalar[:, 1], s=180, c=renkler, edgecolors="black", zorder=4)
 
-        x, y = ekran_konumu(sehir)
-        pygame.draw.circle(ekran, renk, (x, y), 11)
-        pygame.draw.circle(ekran, SIYAH, (x, y), 11, 1)
+    # hedef her zaman belli olsun diye kirmizi halka
+    hx, hy = konumlar[HEDEF]
+    ax.scatter([hx], [hy], s=420, facecolors="none", edgecolors=HEDEF_RENK, linewidths=2.5, zorder=5)
 
-        # hedef her zaman belli olsun diye kirmizi halka
-        if sehir == HEDEF:
-            pygame.draw.circle(ekran, HEDEF_RENK, (x, y), 15, 3)
+    # sehir isimleri
+    for i in range(len(sehirler)):
+        ax.text(noktalar[i, 0] + 7, noktalar[i, 1] + 7, sehirler[i], fontsize=9, zorder=6)
 
-        yazi_yaz(ekran, sehir, font, SIYAH, x + 14, y - 22)
+    # renklerin anlami
+    aciklama = []
+    for renk, yazi in [(SECILEN, "Secilen"), (ARDIL, "Incelenen ardil"),
+                       (GENISLETILMIS, "Genisletilmis"), (BASLANGIC_RENK, "Baslangic"),
+                       (HEDEF_RENK, "Hedef")]:
+        aciklama.append(Line2D([0], [0], marker="o", color="w", markerfacecolor=renk,
+                               markeredgecolor="black", markersize=9, label=yazi))
+    aciklama.append(Line2D([0], [0], color=YOL_RENK, linewidth=4, label="Bulunan yol"))
+    ax.legend(handles=aciklama, loc="lower center", bbox_to_anchor=(0.5, -0.08),
+              ncol=6, fontsize=8, frameon=False)
 
-
-# renklerin ne anlama geldigini gosteren kucuk aciklama
-def renk_aciklamasi_ciz(ekran, kucuk_font):
-    aciklamalar = [
-        (SECILEN, "Secilen"),
-        (ARDIL, "Incelenen ardil"),
-        (GENISLETILMIS, "Genisletilmis"),
-        (BASLANGIC_RENK, "Baslangic"),
-        (HEDEF_RENK, "Hedef"),
-        (YOL_RENK, "Bulunan yol"),
-    ]
-    x = 20
-    for renk, yazi in aciklamalar:
-        pygame.draw.circle(ekran, renk, (x + 7, 652), 7)
-        yazi_yaz(ekran, yazi, kucuk_font, SIYAH, x + 18, 644)
-        x = x + 125
+    ax.set_xlim(60, 600)
+    ax.set_ylim(250, 590)
+    ax.set_aspect("equal")
+    ax.axis("off")
 
 
 # ---------------------------------------------------------------- sag panel
-def panel_ciz(ekran, font, kalin_font, sonuc, adim_no):
+def panel_ciz(ax, sonuc, adim_no):
+    ax.clear()
+    ax.axis("off")
+
+    if sonuc is None:
+        ax.text(0.02, 0.98, "Calistirmak icin ustten bir algoritma secin.", va="top",
+                ha="left", fontsize=10, transform=ax.transAxes)
+        return
+
     adimlar = sonuc["adimlar"]
     adim = adimlar[adim_no]
 
-    pygame.draw.rect(ekran, PANEL, (780, 60, 400, 560), border_radius=8)
-
-    y = 70
-    yazi_yaz(ekran, sonuc["ad"] + "  -  Adim " + str(adim_no + 1) + " / " + str(len(adimlar)),
-             kalin_font, SIYAH, 795, y)
-    y = y + 30
-    # aciklama uzunsa birkac satira bolunur
-    for satir in satirlara_bol(adim["not"], font, 370):
-        yazi_yaz(ekran, satir, font, SIYAH, 795, y)
-        y = y + 21
-    y = y + 3
-
+    satirlar = []
+    satirlar.append(sonuc["ad"] + "  -  Adim " + str(adim_no + 1) + " / " + str(len(adimlar)))
+    satirlar.append("")
+    # uzun aciklamalari satirlara bol
+    satirlar = satirlar + textwrap.wrap(adim["not"], 52)
     if len(adim["ardillar"]) > 0:
-        for satir in satirlara_bol("Ardillar: " + ", ".join(adim["ardillar"]), font, 370):
-            yazi_yaz(ekran, satir, font, ARDIL, 795, y)
-            y = y + 21
-    y = y + 13
+        satirlar = satirlar + textwrap.wrap("Ardillar: " + ", ".join(adim["ardillar"]), 52)
+    satirlar.append("")
+    satirlar.append("Fringe:")
 
-    yazi_yaz(ekran, "Fringe:", kalin_font, SIYAH, 795, y)
-    y = y + 28
+    if len(adim["fringe"]) == 0:
+        satirlar.append("  (bos)")
+    for satir in adim["fringe"]:
+        satirlar.append("  " + satir)
 
-    # fringe satirlarini yaz, sigmazsa kalanini "..." ile goster
-    satirlar = adim["fringe"]
-    if len(satirlar) == 0:
-        yazi_yaz(ekran, "(bos)", font, SIYAH, 805, y)
-    for i in range(len(satirlar)):
-        if y > 590:
-            yazi_yaz(ekran, "... (" + str(len(satirlar) - i) + " satir daha)", font, SIYAH, 805, y)
-            break
-        yazi_yaz(ekran, satirlar[i], font, SIYAH, 805, y)
-        y = y + 21
+    ax.text(0.02, 0.98, "\n".join(satirlar), va="top", ha="left", family="monospace",
+            fontsize=9, transform=ax.transAxes,
+            bbox=dict(boxstyle="round", facecolor="#e6e8ec", edgecolor="none", pad=0.8))
 
 
-# son adimda alt kisma yol, maliyet ve sure yazilir
-def sonuc_satiri_ciz(ekran, font, sonuc, adim_no):
+# son adimda alt satira yol, maliyet ve sure yazilir
+def sonuc_yazisi(sonuc, adim_no):
+    if sonuc is None:
+        return ""
     if adim_no != len(sonuc["adimlar"]) - 1:
-        yazi_yaz(ekran, "Arama devam ediyor...", font, SIYAH, 20, 680)
-        return
-
+        return "Arama devam ediyor..."
     if len(sonuc["yol"]) > 0:
         yazi = "Yol: " + " -> ".join(sonuc["yol"]) + "   |   Maliyet: " + str(sonuc["maliyet"])
     else:
         yazi = "Cozum bulunamadi"
-    yazi = yazi + "   |   Sure: %.6f s" % sonuc["sure"]
-    yazi_yaz(ekran, yazi, font, SIYAH, 20, 680)
+    return yazi + "   |   Sure: %.6f s" % sonuc["sure"]
 
 
-# ---------------------------------------------------------------- karsilastirma ekrani
-def karsilastirma_ciz(ekran, font, kalin_font):
-    yazi_yaz(ekran, "Toplu Karsilastirma (BDS haric)", kalin_font, SIYAH, 40, 80)
+# ---------------------------------------------------------------- karsilastirma tablosu
+# ekranin altinda durur, sadece tamamlanan algoritmalarin satirlari doludur
+def tablo_ciz(ax):
+    ax.clear()
+    ax.axis("off")
 
-    # sutun basliklari ve x konumlari
-    basliklar = ["Algoritma", "Bulunan yol", "Toplam yol maliyeti", "Calisma suresi (s)"]
-    sutun_x = [40, 170, 760, 960]
-
-    y = 130
-    pygame.draw.rect(ekran, PANEL, (30, y - 8, 1140, 36))
-    for i in range(len(basliklar)):
-        yazi_yaz(ekran, basliklar[i], kalin_font, SIYAH, sutun_x[i], y)
-    y = y + 45
-
+    satirlar = []
     for ad in tablo_sirasi:
-        yazi_yaz(ekran, ad, font, SIYAH, sutun_x[0], y)
-
-        if ad not in sonuclar:
-            # bu algoritma henuz yazilmadi
-            yazi_yaz(ekran, "-", font, SIYAH, sutun_x[1], y)
-            yazi_yaz(ekran, "-", font, SIYAH, sutun_x[2], y)
-            yazi_yaz(ekran, "-", font, SIYAH, sutun_x[3], y)
+        if ad not in tamamlananlar:
+            # bu algoritma henuz calistirilip bitirilmedi
+            satirlar.append([ad, "-", "-", "-"])
+            continue
+        s = tamamlananlar[ad]
+        if len(s["yol"]) > 0:
+            satirlar.append([ad, " -> ".join(s["yol"]), str(s["maliyet"]), "%.6f" % s["sure"]])
         else:
-            s = sonuclar[ad]
-            if len(s["yol"]) > 0:
-                yazi_yaz(ekran, " -> ".join(s["yol"]), font, SIYAH, sutun_x[1], y)
-                yazi_yaz(ekran, str(s["maliyet"]), font, SIYAH, sutun_x[2], y)
-            else:
-                yazi_yaz(ekran, "Cozum yok", font, SIYAH, sutun_x[1], y)
-                yazi_yaz(ekran, "-", font, SIYAH, sutun_x[2], y)
-            yazi_yaz(ekran, "%.6f" % s["sure"], font, SIYAH, sutun_x[3], y)
+            satirlar.append([ad, "Cozum yok", "-", "%.6f" % s["sure"]])
 
-        pygame.draw.line(ekran, CIZGI, (30, y + 30), (1170, y + 30), 1)
-        y = y + 45
+    tablo = ax.table(cellText=satirlar,
+                     colLabels=["Algoritma", "Bulunan yol", "Toplam yol maliyeti", "Calisma suresi (s)"],
+                     colWidths=[0.1, 0.55, 0.17, 0.18], loc="upper center", cellLoc="left")
+    tablo.auto_set_font_size(False)
+    tablo.set_fontsize(9)
+    tablo.scale(1, 1.25)
+    # hucre ici bosluk genis sutunlarda cok buyuk oluyor, kucultuyoruz
+    for hucre in tablo.get_celld().values():
+        hucre.PAD = 0.02
+    # baslik satirini renklendir
+    for j in range(4):
+        tablo[0, j].set_facecolor("#e6e8ec")
+        tablo[0, j].set_text_props(fontweight="bold")
+    ax.set_title("Toplu Karsilastirma (BDS haric)", fontsize=10, fontweight="bold", loc="left")
 
 
-# ---------------------------------------------------------------- ana program
+# ---------------------------------------------------------------- ana ekran
+def ekran_olustur():
+    fig = plt.figure(figsize=(14, 9.5))
+    fig.canvas.manager.set_window_title("Arama Algoritmalari - Romanya Haritasi")
+
+    ax_harita = fig.add_axes([0.01, 0.34, 0.6, 0.58])
+    ax_panel = fig.add_axes([0.62, 0.34, 0.37, 0.58])
+    ax_tablo = fig.add_axes([0.02, 0.01, 0.96, 0.22])
+    alt_yazi = fig.text(0.02, 0.27, "", fontsize=10)
+
+    # ekrani su anki duruma gore yeniden cizer
+    def ciz():
+        sonuc = durum["sonuc"]
+
+        # son adima gelindiyse algoritma tamamlandi, sonucu tabloya ekle
+        if sonuc is not None and durum["adim"] == son_adim():
+            if durum["secili"] in tablo_sirasi:
+                tamamlananlar[durum["secili"]] = sonuc
+
+        harita_ciz(ax_harita, sonuc, durum["adim"])
+        panel_ciz(ax_panel, sonuc, durum["adim"])
+        tablo_ciz(ax_tablo)
+        alt_yazi.set_text(sonuc_yazisi(sonuc, durum["adim"]))
+        if durum["oynuyor"]:
+            oynat_butonu.label.set_text("Durdur")
+        else:
+            oynat_butonu.label.set_text("Oynat")
+        fig.canvas.draw_idle()
+
+    def son_adim():
+        if durum["sonuc"] is None:
+            return 0
+        return len(durum["sonuc"]["adimlar"]) - 1
+
+    # ---------------- buton islemleri
+    def algoritma_sec(ad):
+        # her buton icin ayri fonksiyon dondurur
+        def tikla(olay):
+            durum["secili"] = ad
+            durum["sonuc"] = algoritmalar[ad]()   # algoritma burada calisir, sure burada olculur
+            durum["adim"] = 0
+            durum["oynuyor"] = False
+            zamanlayici.stop()
+            ciz()
+        return tikla
+
+    def geri(olay):
+        if durum["adim"] > 0:
+            durum["adim"] = durum["adim"] - 1
+            ciz()
+
+    def ileri(olay):
+        if durum["adim"] < son_adim():
+            durum["adim"] = durum["adim"] + 1
+            ciz()
+
+    def oynat(olay):
+        if durum["sonuc"] is None:
+            return
+        durum["oynuyor"] = not durum["oynuyor"]
+        if durum["oynuyor"]:
+            zamanlayici.start()
+        else:
+            zamanlayici.stop()
+        ciz()
+
+    def basa_don(olay):
+        durum["adim"] = 0
+        durum["oynuyor"] = False
+        zamanlayici.stop()
+        ciz()
+
+    # otomatik oynatmada her tikte bir adim ilerle, sona gelince dur
+    def zamanlayici_tik():
+        if durum["adim"] < son_adim():
+            durum["adim"] = durum["adim"] + 1
+        else:
+            durum["oynuyor"] = False
+            zamanlayici.stop()
+        ciz()
+
+    # klavye: sol / sag ok ve bosluk
+    def tus_basildi(olay):
+        if olay.key == "left":
+            geri(olay)
+        elif olay.key == "right":
+            ileri(olay)
+        elif olay.key == " ":
+            oynat(olay)
+
+    # ---------------- butonlari olustur
+    # butonlar silinmesin diye listede tutuyoruz (yoksa tiklama calismiyor)
+    butonlar = []
+    x = 0.01
+    for ad in algoritmalar:
+        b = Button(fig.add_axes([x, 0.94, 0.06, 0.045]), ad)
+        b.on_clicked(algoritma_sec(ad))
+        butonlar.append(b)
+        x = x + 0.065
+
+    geri_butonu = Button(fig.add_axes([0.62, 0.26, 0.08, 0.045]), "< Geri")
+    ileri_butonu = Button(fig.add_axes([0.71, 0.26, 0.08, 0.045]), "Ileri >")
+    oynat_butonu = Button(fig.add_axes([0.80, 0.26, 0.08, 0.045]), "Oynat")
+    basa_butonu = Button(fig.add_axes([0.89, 0.26, 0.09, 0.045]), "Basa Don")
+    geri_butonu.on_clicked(geri)
+    ileri_butonu.on_clicked(ileri)
+    oynat_butonu.on_clicked(oynat)
+    basa_butonu.on_clicked(basa_don)
+    butonlar = butonlar + [geri_butonu, ileri_butonu, oynat_butonu, basa_butonu]
+
+    zamanlayici = fig.canvas.new_timer(interval=OYNATMA_HIZI)
+    zamanlayici.add_callback(zamanlayici_tik)
+
+    # matplotlib'in kendi kisayolu (sol ok = geri git) karismasin diye kapatiyoruz
+    for tus in ["left", "right", " "]:
+        for ayar in ["keymap.back", "keymap.forward"]:
+            if tus in plt.rcParams[ayar]:
+                plt.rcParams[ayar].remove(tus)
+    fig.canvas.mpl_connect("key_press_event", tus_basildi)
+
+    fig.butonlar = butonlar   # referans kaybolmasin
+    fig.ciz = ciz
+    ciz()
+    return fig
+
+
 def main():
-    pygame.init()
-    ekran = pygame.display.set_mode((GENISLIK, YUKSEKLIK))
-    pygame.display.set_caption("Arama Algoritmalari - Romanya Haritasi")
-    saat = pygame.time.Clock()
-
-    font = pygame.font.SysFont("arial", 16)
-    kucuk_font = pygame.font.SysFont("arial", 13)
-    kalin_font = pygame.font.SysFont("arial", 18, bold=True)
-
-    # ust butonlar: her algoritma icin bir tane + karsilastirma
-    ust_butonlar = []
-    x = 20
-    for ad in list(sonuclar.keys()) + ["Karsilastirma"]:
-        genislik = 140 if ad == "Karsilastirma" else 80
-        ust_butonlar.append((ad, pygame.Rect(x, 12, genislik, 34)))
-        x = x + genislik + 10
-
-    # alt butonlar
-    geri_butonu = pygame.Rect(780, 635, 90, 34)
-    ileri_butonu = pygame.Rect(880, 635, 90, 34)
-    oynat_butonu = pygame.Rect(980, 635, 90, 34)
-    basa_butonu = pygame.Rect(1080, 635, 100, 34)
-
-    secili = "UCS"      # su an gosterilen algoritma ya da "Karsilastirma"
-    adim_no = 0
-    oynatiliyor = False
-    son_gecis = 0       # otomatik oynatmada son adim gecisinin zamani
-
-    calisiyor = True
-    while calisiyor:
-        # ---------------- olaylar
-        for olay in pygame.event.get():
-            if olay.type == pygame.QUIT:
-                calisiyor = False
-
-            if olay.type == pygame.MOUSEBUTTONDOWN:
-                fare = olay.pos
-
-                # ust butonlardan birine tiklandi mi?
-                for ad, dikdortgen in ust_butonlar:
-                    if dikdortgen.collidepoint(fare):
-                        secili = ad
-                        adim_no = 0
-                        oynatiliyor = False
-
-                # alt butonlar sadece algoritma ekraninda calisir
-                if secili != "Karsilastirma":
-                    son = len(sonuclar[secili]["adimlar"]) - 1
-                    if geri_butonu.collidepoint(fare) and adim_no > 0:
-                        adim_no = adim_no - 1
-                    if ileri_butonu.collidepoint(fare) and adim_no < son:
-                        adim_no = adim_no + 1
-                    if oynat_butonu.collidepoint(fare):
-                        oynatiliyor = not oynatiliyor
-                    if basa_butonu.collidepoint(fare):
-                        adim_no = 0
-                        oynatiliyor = False
-
-            if olay.type == pygame.KEYDOWN and secili != "Karsilastirma":
-                son = len(sonuclar[secili]["adimlar"]) - 1
-                if olay.key == pygame.K_LEFT and adim_no > 0:
-                    adim_no = adim_no - 1
-                if olay.key == pygame.K_RIGHT and adim_no < son:
-                    adim_no = adim_no + 1
-                if olay.key == pygame.K_SPACE:
-                    oynatiliyor = not oynatiliyor
-
-        # ---------------- otomatik oynatma
-        if oynatiliyor and secili != "Karsilastirma":
-            simdi = pygame.time.get_ticks()
-            if simdi - son_gecis > OYNATMA_HIZI:
-                son_gecis = simdi
-                if adim_no < len(sonuclar[secili]["adimlar"]) - 1:
-                    adim_no = adim_no + 1
-                else:
-                    oynatiliyor = False   # sona gelince dur
-
-        # ---------------- cizim
-        ekran.fill(ARKA_PLAN)
-
-        for ad, dikdortgen in ust_butonlar:
-            buton_ciz(ekran, font, dikdortgen, ad, ad == secili)
-
-        if secili == "Karsilastirma":
-            karsilastirma_ciz(ekran, font, kalin_font)
-        else:
-            sonuc = sonuclar[secili]
-            harita_ciz(ekran, font, kucuk_font, sonuc, adim_no)
-            panel_ciz(ekran, font, kalin_font, sonuc, adim_no)
-            renk_aciklamasi_ciz(ekran, kucuk_font)
-            sonuc_satiri_ciz(ekran, font, sonuc, adim_no)
-
-            buton_ciz(ekran, font, geri_butonu, "< Geri", False)
-            buton_ciz(ekran, font, ileri_butonu, "Ileri >", False)
-            if oynatiliyor:
-                buton_ciz(ekran, font, oynat_butonu, "Durdur", True)
-            else:
-                buton_ciz(ekran, font, oynat_butonu, "Oynat", False)
-            buton_ciz(ekran, font, basa_butonu, "Basa Don", False)
-
-        pygame.display.flip()
-        saat.tick(30)
-
-    pygame.quit()
+    ekran_olustur()
+    plt.show()
 
 
 if __name__ == "__main__":
