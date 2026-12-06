@@ -9,7 +9,7 @@
 
 import pygame
 from harita import konumlar, yollar, BASLANGIC, HEDEF
-from algoritmalar import ucs, ids, astar, rbfs, sma_yildiz
+from algoritmalar import ucs, ids, bds, astar, rbfs, sma_yildiz
 
 # ---------------------------------------------------------------- ayarlar
 GENISLIK = 1200
@@ -39,6 +39,7 @@ BUTON_AKTIF = (120, 160, 230)
 sonuclar = {}
 sonuclar["UCS"] = ucs()
 sonuclar["IDS"] = ids()
+sonuclar["BDS"] = bds()
 sonuclar["A*"] = astar()
 sonuclar["SMA*"] = sma_yildiz()
 sonuclar["RBFS"] = rbfs()

@@ -484,10 +484,154 @@ def sma_fringe(acik, bellek):
     return satirlar
 
 
+# ---------------------------------------------------------------- BDS
+# Cift yonlu arama (Bidirectional Search)
+# bir arama baslangictan ileri, bir arama hedeften geri dogru ilerler.
+# iki taraf da UCS gibi en kucuk g'li dugumu secer, sirayla bir ileri bir geri genisletilir.
+# iki aramanin ulastigi ortak bir sehir bulununca bu bir aday yoldur (bulusma).
+# ileri fringe'in en kucuk g'si + geri fringe'in en kucuk g'si en iyi adaydan kucuk
+# olmadigi anda daha iyi bir yol bulunamaz, arama durur.
+def bds(baslangic=BASLANGIC, hedef=HEDEF):
+    baslama = time.perf_counter()
+    adimlar = []
+
+    # ileri taraf (baslangictan)
+    ileri_fringe = [[0, baslangic]]       # eleman: [g, sehir]
+    ileri_g = {baslangic: 0}              # bilinen en iyi g degerleri
+    ileri_ebeveyn = {baslangic: None}     # yolu geri olusturmak icin
+    ileri_kapali = set()
+
+    # geri taraf (hedeften)
+    geri_fringe = [[0, hedef]]
+    geri_g = {hedef: 0}
+    geri_ebeveyn = {hedef: None}
+    geri_kapali = set()
+
+    en_iyi = SONSUZ     # su ana kadar bulunan en iyi yolun maliyeti
+    bulusma = None      # o yolun iki aramanin bulustugu sehri
+
+    # baslangic ve hedef ayni sehirse
+    if baslangic == hedef:
+        en_iyi = 0
+        bulusma = baslangic
+
+    sira = "ileri"
+
+    while len(ileri_fringe) > 0 and len(geri_fringe) > 0:
+        ileri_fringe.sort(key=lambda x: (x[0], x[1]))
+        geri_fringe.sort(key=lambda x: (x[0], x[1]))
+
+        # durma kosulu
+        if ileri_fringe[0][0] + geri_fringe[0][0] >= en_iyi:
+            break
+
+        # bu adimda hangi taraf genisletilecek?
+        if sira == "ileri":
+            fringe = ileri_fringe
+            g_tablo = ileri_g
+            ebeveyn = ileri_ebeveyn
+            kapali = ileri_kapali
+            diger_g = geri_g
+            taraf_adi = "Ileri"
+        else:
+            fringe = geri_fringe
+            g_tablo = geri_g
+            ebeveyn = geri_ebeveyn
+            kapali = geri_kapali
+            diger_g = ileri_g
+            taraf_adi = "Geri"
+
+        g, sehir = fringe.pop(0)
+        kapali.add(sehir)
+        ardillar = []
+
+        for komsu, maliyet in komsular[sehir]:
+            if komsu in kapali:
+                continue
+            yeni_g = g + maliyet
+
+            # komsuya daha ucuz bir yol bulduysak kaydet
+            if komsu not in g_tablo or yeni_g < g_tablo[komsu]:
+                g_tablo[komsu] = yeni_g
+                ebeveyn[komsu] = sehir
+
+                # fringe'de varsa g'sini guncelle, yoksa ekle
+                var_mi = False
+                for e in fringe:
+                    if e[1] == komsu:
+                        e[0] = yeni_g
+                        var_mi = True
+                        break
+                if var_mi == False:
+                    fringe.append([yeni_g, komsu])
+
+            ardillar.append(komsu)
+
+            # diger arama da bu sehre ulastiysa bir bulusma var
+            if komsu in diger_g:
+                toplam = g_tablo[komsu] + diger_g[komsu]
+                if toplam < en_iyi:
+                    en_iyi = toplam
+                    bulusma = komsu
+
+        yazi = taraf_adi + ": " + sehir + " genisletildi (g=" + str(g) + ")"
+        adim_ekle(adimlar, sehir, ardillar,
+                  bds_fringe(ileri_fringe, geri_fringe, bulusma, en_iyi, baslangic, hedef), yazi)
+
+        # sirayi degistir
+        if sira == "ileri":
+            sira = "geri"
+        else:
+            sira = "ileri"
+
+    # hic bulusma olmadiysa cozum yok
+    if bulusma is None:
+        adim_ekle(adimlar, None, [], [], "Iki arama bulusmadi, cozum yok")
+        return sonuc_yap("BDS", adimlar, [], None, baslama)
+
+    # yolu olustur: baslangic -> bulusma (ileri ebeveynlerden, ters cevirerek)
+    yol = []
+    sehir = bulusma
+    while sehir is not None:
+        yol.insert(0, sehir)
+        sehir = ileri_ebeveyn[sehir]
+    # bulusma -> hedef (geri ebeveynlerden)
+    sehir = geri_ebeveyn[bulusma]
+    while sehir is not None:
+        yol.append(sehir)
+        sehir = geri_ebeveyn[sehir]
+
+    adim_ekle(adimlar, bulusma, [],
+              bds_fringe(ileri_fringe, geri_fringe, bulusma, en_iyi, baslangic, hedef),
+              "Durma kosulu saglandi, iki arama " + bulusma + " sehrinde bulustu")
+    return sonuc_yap("BDS", adimlar, yol, en_iyi, baslama)
+
+
+# BDS fringe'i: iki yonun listeleri ayri ayri ve en iyi bulusma
+def bds_fringe(ileri_fringe, geri_fringe, bulusma, en_iyi, baslangic, hedef):
+    satirlar = ["Ileri fringe (" + baslangic + "'dan):"]
+    for g, sehir in sorted(ileri_fringe, key=lambda x: (x[0], x[1])):
+        satirlar.append("     " + sehir + "  g=" + str(g))
+    if len(ileri_fringe) == 0:
+        satirlar.append("     (bos)")
+
+    satirlar.append("Geri fringe (" + hedef + "'ten):")
+    for g, sehir in sorted(geri_fringe, key=lambda x: (x[0], x[1])):
+        satirlar.append("     " + sehir + "  g=" + str(g))
+    if len(geri_fringe) == 0:
+        satirlar.append("     (bos)")
+
+    if bulusma is None:
+        satirlar.append("Henuz bulusma yok")
+    else:
+        satirlar.append("En iyi bulusma: " + bulusma + "  (toplam=" + str(en_iyi) + ")")
+    return satirlar
+
+
 # konsoldan deneme
 # dosya dogrudan calistirilirsa her algoritmanin adimlarini yazdirir
 if __name__ == "__main__":
-    for fonksiyon in [ucs, ids, astar, rbfs, sma_yildiz]:
+    for fonksiyon in [ucs, ids, bds, astar, rbfs, sma_yildiz]:
         s = fonksiyon()
         print("==========", s["ad"], "==========")
 
