@@ -9,7 +9,7 @@
 
 import pygame
 from harita import konumlar, yollar, BASLANGIC, HEDEF
-from algoritmalar import ucs, ids, astar
+from algoritmalar import ucs, ids, astar, rbfs, sma_yildiz
 
 # ---------------------------------------------------------------- ayarlar
 GENISLIK = 1200
@@ -40,6 +40,8 @@ sonuclar = {}
 sonuclar["UCS"] = ucs()
 sonuclar["IDS"] = ids()
 sonuclar["A*"] = astar()
+sonuclar["SMA*"] = sma_yildiz()
+sonuclar["RBFS"] = rbfs()
 
 # karsilastirma tablosunda olacak algoritmalar (BDS haric)
 tablo_sirasi = ["UCS", "IDS", "A*", "SMA*", "RBFS"]
@@ -69,6 +71,22 @@ def buton_ciz(ekran, font, dikdortgen, yazi, aktif):
     pygame.draw.rect(ekran, SIYAH, dikdortgen, 1, border_radius=6)
     resim = font.render(yazi, True, SIYAH)
     ekran.blit(resim, resim.get_rect(center=dikdortgen.center))
+
+
+# uzun bir yaziyi verilen genislige sigacak sekilde satirlara boler
+def satirlara_bol(yazi, font, genislik):
+    kelimeler = yazi.split(" ")
+    satirlar = []
+    satir = ""
+    for kelime in kelimeler:
+        deneme = (satir + " " + kelime).strip()
+        if font.size(deneme)[0] > genislik and satir != "":
+            satirlar.append(satir)
+            satir = kelime
+        else:
+            satir = deneme
+    satirlar.append(satir)
+    return satirlar
 
 
 # bu adima kadar genisletilmis sehirleri bulur (gri boyamak icin)
@@ -156,12 +174,17 @@ def panel_ciz(ekran, font, kalin_font, sonuc, adim_no):
     yazi_yaz(ekran, sonuc["ad"] + "  -  Adim " + str(adim_no + 1) + " / " + str(len(adimlar)),
              kalin_font, SIYAH, 795, y)
     y = y + 30
-    yazi_yaz(ekran, adim["not"], font, SIYAH, 795, y)
-    y = y + 24
+    # aciklama uzunsa birkac satira bolunur
+    for satir in satirlara_bol(adim["not"], font, 370):
+        yazi_yaz(ekran, satir, font, SIYAH, 795, y)
+        y = y + 21
+    y = y + 3
 
     if len(adim["ardillar"]) > 0:
-        yazi_yaz(ekran, "Ardillar: " + ", ".join(adim["ardillar"]), font, ARDIL, 795, y)
-    y = y + 34
+        for satir in satirlara_bol("Ardillar: " + ", ".join(adim["ardillar"]), font, 370):
+            yazi_yaz(ekran, satir, font, ARDIL, 795, y)
+            y = y + 21
+    y = y + 13
 
     yazi_yaz(ekran, "Fringe:", kalin_font, SIYAH, 795, y)
     y = y + 28

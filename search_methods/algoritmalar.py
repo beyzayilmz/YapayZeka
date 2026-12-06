@@ -214,10 +214,280 @@ def astar_fringe(fringe):
     return satirlar
 
 
+# ---------------------------------------------------------------- RBFS
+# Ozyinelemeli en iyi oncelikli arama (Recursive Best-First Search)
+# her cagri bir f_limit ile calisir. en iyi ardilin f degeri bu limiti asarsa
+# geri donulur ve o dalin f degeri en iyi ardilin f degeriyle guncellenir.
+# bellekte sadece su anki yol ve o yoldaki dugumlerin ardillari tutulur.
+SONSUZ = float("inf")
+
+
+def rbfs(baslangic=BASLANGIC, hedef=HEDEF):
+    baslama = time.perf_counter()
+    adimlar = []
+
+    # yigin: ozyineleme cagrilarini ekranda gostermek icin tutuyoruz
+    # her eleman: {"sehir": ..., "f_limit": ..., "ardillar": [[f, g, sehir, yol], ...]}
+    yigin = []
+
+    yol, g, f = rbfs_ara(baslangic, 0, h(baslangic), [baslangic], SONSUZ,
+                         hedef, adimlar, yigin)
+
+    if yol is None:
+        adim_ekle(adimlar, None, [], [], "Cozum yok")
+        return sonuc_yap("RBFS", adimlar, [], None, baslama)
+    return sonuc_yap("RBFS", adimlar, yol, g, baslama)
+
+
+# asil ozyinelemeli fonksiyon
+# basarili olursa (yol, g, f), basarisiz olursa (None, g, yeni_f) dondurur
+def rbfs_ara(sehir, g, f, yol, f_limit, hedef, adimlar, yigin):
+    # hedef mi?
+    if sehir == hedef:
+        adim_ekle(adimlar, sehir, [], rbfs_fringe(yigin), "Hedef secildi, arama bitti")
+        return yol, g, f
+
+    # ardillari olustur
+    ardillar = []
+    for komsu, maliyet in komsular[sehir]:
+        # ayni yol uzerinde ayni sehre tekrar gitmeyelim
+        if komsu in yol:
+            continue
+        yeni_g = g + maliyet
+        # ardilin f degeri ebeveyninkinden kucuk olamaz
+        yeni_f = max(yeni_g + h(komsu), f)
+        ardillar.append([yeni_f, yeni_g, komsu, yol + [komsu]])
+
+    # ardil yoksa bu dal cikmaz
+    if len(ardillar) == 0:
+        adim_ekle(adimlar, sehir, [], rbfs_fringe(yigin), sehir + " cikmaz, ardili yok")
+        return None, g, SONSUZ
+
+    # bu cagriyi yigina ekle
+    yigin.append({"sehir": sehir, "f_limit": f_limit, "ardillar": ardillar})
+
+    isimler = []
+    for a in ardillar:
+        isimler.append(a[2])
+    adim_ekle(adimlar, sehir, isimler, rbfs_fringe(yigin),
+              sehir + " genisletildi (f_limit=" + sayi_yaz(f_limit) + ")")
+
+    while True:
+        # en kucuk f'li ardil en iyisi (esitlikte alfabetik)
+        ardillar.sort(key=lambda x: (x[0], x[2]))
+        en_iyi = ardillar[0]
+
+        # en iyi ardil bile limiti asiyorsa geri don
+        if en_iyi[0] > f_limit:
+            adim_ekle(adimlar, sehir, [], rbfs_fringe(yigin),
+                      "En iyi ardil " + en_iyi[2] + " f=" + sayi_yaz(en_iyi[0]) + " > f_limit="
+                      + sayi_yaz(f_limit) + ", geri donuluyor")
+            yigin.pop()
+            return None, g, en_iyi[0]
+
+        # ikinci en iyi ardil alternatif olarak bekler
+        if len(ardillar) > 1:
+            alternatif = ardillar[1][0]
+        else:
+            alternatif = SONSUZ
+
+        # en iyi ardille devam et, limiti alternatife gore daralt
+        sonuc_yol, sonuc_g, yeni_f = rbfs_ara(en_iyi[2], en_iyi[1], en_iyi[0], en_iyi[3],
+                                              min(f_limit, alternatif), hedef, adimlar, yigin)
+        # donen f degerini kaydet (geri donuldugunde bu dal unutulmaz, f'i guncellenir)
+        en_iyi[0] = yeni_f
+
+        if sonuc_yol is not None:
+            return sonuc_yol, sonuc_g, yeni_f
+
+
+# sonsuz degerini ekranda guzel gostermek icin
+def sayi_yaz(deger):
+    if deger == SONSUZ:
+        return "sonsuz"
+    return str(deger)
+
+
+# RBFS fringe'i: ozyineleme yigini ve her seviyede bekleyen alternatifler
+def rbfs_fringe(yigin):
+    satirlar = ["Ozyineleme yigini (ustte ilk cagri):"]
+    for i in range(len(yigin)):
+        seviye = yigin[i]
+        satirlar.append(str(i) + ") " + seviye["sehir"] + "   f_limit=" + sayi_yaz(seviye["f_limit"]))
+
+        # bir alt seviyede hangi sehre inildi?
+        inilen = None
+        if i + 1 < len(yigin):
+            inilen = yigin[i + 1]["sehir"]
+
+        sirali = sorted(seviye["ardillar"], key=lambda x: (x[0], x[2]))
+        for a in sirali:
+            if a[2] == inilen:
+                satirlar.append("      -> " + a[2] + "  f=" + sayi_yaz(a[0]))
+            else:
+                satirlar.append("         " + a[2] + "  f=" + sayi_yaz(a[0]) + "  (bekliyor)")
+    return satirlar
+
+
+# ---------------------------------------------------------------- SMA*
+# Basitlestirilmis bellek sinirli A* (Simplified Memory-Bounded A*)
+# A* gibi en kucuk f'li yapragi genisletir ama bellekte en fazla BELLEK kadar dugum tutar.
+# bellek dolunca en kotu yaprak (en buyuk f) silinir, f degeri ebeveyninde hatirlanir.
+# boylece gerekirse o dal daha sonra yeniden uretilebilir.
+BELLEK = 6
+
+
+def sma_yildiz(baslangic=BASLANGIC, hedef=HEDEF):
+    baslama = time.perf_counter()
+    adimlar = []
+
+    # her dugum bir sozluk
+    # "unutulan": silinen cocuklarin son f degerleri {sehir: f}
+    kok = {"sehir": baslangic, "g": 0, "f": h(baslangic), "derinlik": 0,
+           "yol": [baslangic], "ebeveyn": None, "cocuklar": [], "unutulan": {}}
+
+    bellek = [kok]   # bellekteki tum dugumler
+    acik = [kok]     # genisletilebilecek yapraklar (fringe)
+
+    while True:
+        if len(acik) == 0:
+            adim_ekle(adimlar, None, [], [], "Fringe bos, cozum yok")
+            return sonuc_yap("SMA*", adimlar, [], None, baslama)
+
+        # en kucuk f'li yaprak secilir, esitlikte en derin olan, sonra alfabetik
+        acik.sort(key=lambda d: (d["f"], -d["derinlik"], d["sehir"]))
+        secilen = acik[0]
+
+        # en iyi dugumun f'i sonsuzsa bellege sigan cozum yok
+        if secilen["f"] == SONSUZ:
+            adim_ekle(adimlar, None, [], sma_fringe(acik, bellek), "Tum f degerleri sonsuz, cozum yok")
+            return sonuc_yap("SMA*", adimlar, [], None, baslama)
+
+        if secilen["sehir"] == hedef:
+            acik.remove(secilen)
+            adim_ekle(adimlar, secilen["sehir"], [], sma_fringe(acik, bellek), "Hedef secildi, arama bitti")
+            return sonuc_yap("SMA*", adimlar, secilen["yol"], secilen["g"], baslama)
+
+        # secilen dugum artik yaprak degil, acik listeden cikar
+        acik.remove(secilen)
+        notlar = []
+
+        # ardillari olustur
+        ardillar = []
+        for komsu, maliyet in komsular[secilen["sehir"]]:
+            if komsu in secilen["yol"]:
+                continue
+            g = secilen["g"] + maliyet
+            derinlik = secilen["derinlik"] + 1
+
+            # bellege sigmayacak kadar derinse ve hedef degilse f = sonsuz
+            if komsu != hedef and derinlik >= BELLEK - 1:
+                f = SONSUZ
+            else:
+                f = max(g + h(komsu), secilen["f"])
+
+            # daha once silinmis bir cocuksa hatirlanan f'i kullan
+            if komsu in secilen["unutulan"]:
+                f = max(f, secilen["unutulan"][komsu])
+                del secilen["unutulan"][komsu]
+
+            cocuk = {"sehir": komsu, "g": g, "f": f, "derinlik": derinlik,
+                     "yol": secilen["yol"] + [komsu], "ebeveyn": secilen,
+                     "cocuklar": [], "unutulan": {}}
+            secilen["cocuklar"].append(cocuk)
+            bellek.append(cocuk)
+            acik.append(cocuk)
+            ardillar.append(komsu)
+
+        if len(ardillar) == 0:
+            # cikmaz sokak: f sonsuz olur, ebeveynlere bildirilir
+            secilen["f"] = SONSUZ
+            notlar.append(secilen["sehir"] + " cikmaz")
+            ebeveyn = secilen["ebeveyn"]
+            if ebeveyn is not None:
+                sil(secilen, bellek, acik)
+                guncelle(ebeveyn, acik)
+        else:
+            # ebeveyn ve atalarinin f degerlerini cocuklara gore guncelle
+            guncelle(secilen, acik)
+
+        # bellek tasti mi? tastiysa en kotu yapraklari sil
+        while len(bellek) > BELLEK:
+            en_kotu = silinecek_yaprak(acik)
+            ebeveyn = en_kotu["ebeveyn"]
+            notlar.append("bellek doldu, " + en_kotu["sehir"] + " silindi (f=" + sayi_yaz(en_kotu["f"])
+                          + ", " + ebeveyn["sehir"] + " hatirliyor)")
+            ebeveyn["unutulan"][en_kotu["sehir"]] = en_kotu["f"]
+            sil(en_kotu, bellek, acik)
+            guncelle(ebeveyn, acik)
+
+        yazi = secilen["sehir"] + " genisletildi"
+        if len(notlar) > 0:
+            yazi = yazi + ", " + ", ".join(notlar)
+        adim_ekle(adimlar, secilen["sehir"], ardillar, sma_fringe(acik, bellek), yazi)
+
+
+# dugumu bellekten ve acik listeden siler
+def sil(dugum, bellek, acik):
+    bellek.remove(dugum)
+    if dugum in acik:
+        acik.remove(dugum)
+    dugum["ebeveyn"]["cocuklar"].remove(dugum)
+
+
+# silinecek yaprak: en buyuk f, esitlikte en sigi (kok silinmez)
+def silinecek_yaprak(acik):
+    adaylar = []
+    for d in acik:
+        if d["ebeveyn"] is not None:
+            adaylar.append(d)
+    adaylar.sort(key=lambda d: (d["f"], -d["derinlik"], d["sehir"]))
+    return adaylar[-1]
+
+
+# bir dugumun f degerini cocuklarina (ve unutulan cocuklarina) gore gunceller,
+# degisirse ayni islemi ebeveyni icin de yapar
+def guncelle(dugum, acik):
+    while dugum is not None:
+        degerler = []
+        for c in dugum["cocuklar"]:
+            degerler.append(c["f"])
+        for sehir in dugum["unutulan"]:
+            degerler.append(dugum["unutulan"][sehir])
+
+        if len(degerler) == 0:
+            return
+
+        # bellekte hic cocugu kalmadiysa tekrar genisletilebilsin diye acik listeye doner
+        if len(dugum["cocuklar"]) == 0 and dugum not in acik:
+            acik.append(dugum)
+
+        yeni_f = min(degerler)
+        if yeni_f == dugum["f"]:
+            return
+        dugum["f"] = yeni_f
+        dugum = dugum["ebeveyn"]
+
+
+# SMA* fringe'i: acik yapraklar, bellek durumu ve hatirlanan (silinmis) dugumler
+def sma_fringe(acik, bellek):
+    satirlar = ["Bellek: " + str(len(bellek)) + " / " + str(BELLEK) + " dugum"]
+    sirali = sorted(acik, key=lambda d: (d["f"], -d["derinlik"], d["sehir"]))
+    for d in sirali:
+        satirlar.append(d["sehir"] + "  g=" + str(d["g"]) + " f=" + sayi_yaz(d["f"])
+                        + " d=" + str(d["derinlik"]))
+    # silinmis ama ebeveyninde hatirlanan dugumler
+    for d in bellek:
+        for sehir in d["unutulan"]:
+            satirlar.append("(silindi) " + sehir + " f=" + sayi_yaz(d["unutulan"][sehir])
+                            + "  <- " + d["sehir"])
+    return satirlar
+
+
 # konsoldan deneme
 # dosya dogrudan calistirilirsa her algoritmanin adimlarini yazdirir
 if __name__ == "__main__":
-    for fonksiyon in [ucs, ids, astar]:
+    for fonksiyon in [ucs, ids, astar, rbfs, sma_yildiz]:
         s = fonksiyon()
         print("==========", s["ad"], "==========")
 
